@@ -1,5 +1,8 @@
 #include "icon.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 static const unsigned char kMicOnPng[] = {
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x30, 0x00, 0x00, 0x00, 0x30, 0x08, 0x06, 0x00, 0x00, 0x00, 0x57, 0x02, 0xf9,
@@ -229,4 +232,42 @@ const unsigned char* mic_icon_png(bool muted, std::size_t* size) {
     }
     *size = sizeof(kMicOnPng);
     return kMicOnPng;
+}
+
+void mic_icon_apply_level(unsigned char* px, int w, int h, int stride, bool bgra, float level) {
+    if (!px || w <= 0 || h <= 0 || !std::isfinite(level) || level <= 0.f) return;
+    level = std::clamp(level, 0.f, 1.f);
+    const int b = bgra ? 0 : 2;
+    const int r = bgra ? 2 : 0;
+    const float boost = 1.f + 0.5f * level;
+    const float addg = 50.f * level;
+    for (int y = 0; y < h; ++y) {
+        unsigned char* row = px + y * stride;
+        for (int x = 0; x < w; ++x) {
+            unsigned char* p = row + x * 4;
+            if (p[3] < 16) continue;
+            p[b] = static_cast<unsigned char>(std::min(255.f, p[b] * boost));
+            p[1] = static_cast<unsigned char>(std::min(255.f, p[1] * boost + addg));
+            p[r] = static_cast<unsigned char>(std::min(255.f, p[r] * boost));
+        }
+    }
+    const int bar_h = std::max(2, h / 8);
+    const int fill = std::max(1, static_cast<int>(std::lround(static_cast<double>(w) * level)));
+    for (int y = h - bar_h; y < h; ++y) {
+        unsigned char* row = px + y * stride;
+        for (int x = 0; x < w; ++x) {
+            unsigned char* p = row + x * 4;
+            if (x < fill) {
+                p[b] = 32;
+                p[1] = 210;
+                p[r] = 72;
+                p[3] = 255;
+            } else {
+                p[b] = 28;
+                p[1] = 28;
+                p[r] = 28;
+                p[3] = 200;
+            }
+        }
+    }
 }

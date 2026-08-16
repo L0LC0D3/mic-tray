@@ -10,6 +10,7 @@
 #include <windowsx.h>
 #include <shellapi.h>
 #include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <endpointvolume.h>
 #include <functiondiscoverykeys_devpkey.h>
 #include <mmreg.h>
@@ -17,6 +18,7 @@
 #include <wincodec.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -297,20 +299,55 @@ private:
     std::function<void()> cb_;
 };
 
+float pcm_rms(const BYTE* data, UINT32 frames, int ch, bool is_float, int bits) {
+    if (!data || !frames || ch < 1) return 0.f;
+    const int n = static_cast<int>(frames) * ch;
+    double acc = 0;
+    if (is_float) {
+        const auto* s = reinterpret_cast<const float*>(data);
+        for (int i = 0; i < n; ++i) acc += static_cast<double>(s[i]) * s[i];
+    } else if (bits == 16) {
+        const auto* s = reinterpret_cast<const INT16*>(data);
+        for (int i = 0; i < n; ++i) {
+            const double x = s[i] / 32768.0;
+            acc += x * x;
+        }
+    } else {
+        return 0.f;
+    }
+    return static_cast<float>(std::sqrt(acc / n));
+}
+
+bool mix_is_float(const WAVEFORMATEX* w) {
+    if (!w) return false;
+    if (w->wFormatTag == WAVE_FORMAT_IEEE_FLOAT) return true;
+    if (w->wFormatTag != WAVE_FORMAT_EXTENSIBLE || w->cbSize < 22) return false;
+    return reinterpret_cast<const WAVEFORMATEXTENSIBLE*>(w)->SubFormat.Data1 == 3;
+}
+
+int icon_level(float v) {
+    if (!std::isfinite(v) || v < 0.04f) return 0;
+    return std::clamp(static_cast<int>(v * 8.f + 0.5f), 0, 8);
+}
+
 class WinAudio final : public Audio {
 public:
     WinAudio() {
         CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(enum_.put()));
-        auto fire = [this] {
+        device_notify_ = new DeviceNotify([this] {
             if (on_change_) on_change_();
-        };
-        device_notify_ = new DeviceNotify(fire);
-        volume_notify_ = new VolumeNotify(fire);
+        });
+        volume_notify_ = new VolumeNotify([this] {
+            sync_capture();
+            if (on_change_) on_change_();
+        });
         if (enum_) enum_->RegisterEndpointNotificationCallback(device_notify_);
         bind_endpoint();
     }
 
     ~WinAudio() override {
+        on_level_ = nullptr;
+        on_change_ = nullptr;
         unbind_endpoint();
         if (enum_ && device_notify_) enum_->UnregisterEndpointNotificationCallback(device_notify_);
         if (device_notify_) {
@@ -374,6 +411,7 @@ public:
     void set_muted(bool muted) override {
         bind_endpoint();
         if (vol_) vol_->SetMute(muted ? TRUE : FALSE, nullptr);
+        sync_capture();
     }
 
     void set_volume(float v) override {
@@ -388,7 +426,9 @@ public:
         bind_endpoint();
     }
 
+    float peak() override { return peak_.load(); }
     void set_on_change(std::function<void()> cb) override { on_change_ = std::move(cb); }
+    void set_on_level(std::function<void()> cb) override { on_level_ = std::move(cb); }
 
 private:
     ComPtr<IMMDevice> default_capture() {
@@ -417,6 +457,7 @@ private:
     }
 
     void unbind_endpoint() {
+        stop_capture();
         if (vol_ && volume_notify_) vol_->UnregisterControlChangeNotify(volume_notify_);
         vol_.reset();
         endpoint_id_.clear();
@@ -441,6 +482,173 @@ private:
         }
         endpoint_id_ = wid;
         if (volume_notify_) vol_->RegisterControlChangeNotify(volume_notify_);
+        sync_capture();
+    }
+
+    void publish_peak(float env) {
+        env = std::clamp(env, 0.f, 1.f);
+        peak_.store(env);
+        const int q = icon_level(env);
+        if (qlevel_.exchange(q) != q && on_level_) on_level_();
+    }
+
+    void start_capture() {
+        std::lock_guard<std::mutex> lock(cap_mu_);
+        stop_capture_locked();
+        cap_stop_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!cap_stop_) return;
+        cap_thread_ = CreateThread(nullptr, 0, &WinAudio::capture_thunk, this, 0, nullptr);
+        if (!cap_thread_) {
+            CloseHandle(cap_stop_);
+            cap_stop_ = nullptr;
+        }
+    }
+
+    void stop_capture() {
+        std::lock_guard<std::mutex> lock(cap_mu_);
+        stop_capture_locked();
+    }
+
+    void stop_capture_locked() {
+        if (cap_stop_) SetEvent(cap_stop_);
+        if (cap_thread_) {
+            WaitForSingleObject(cap_thread_, 3000);
+            CloseHandle(cap_thread_);
+            cap_thread_ = nullptr;
+        }
+        if (cap_stop_) {
+            CloseHandle(cap_stop_);
+            cap_stop_ = nullptr;
+        }
+        peak_.store(0.f);
+        qlevel_.store(0);
+    }
+
+    void sync_capture() {
+        BOOL m = FALSE;
+        bool have = static_cast<bool>(vol_);
+        if (have && FAILED(vol_->GetMute(&m))) have = false;
+        if (have && !m) {
+            if (!cap_thread_) start_capture();
+        } else {
+            stop_capture();
+        }
+    }
+
+    static DWORD WINAPI capture_thunk(LPVOID p) {
+        static_cast<WinAudio*>(p)->capture_thread();
+        return 0;
+    }
+
+    void capture_thread() {
+        CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        float env = 0.f;
+        while (WaitForSingleObject(cap_stop_, 0) != WAIT_OBJECT_0) {
+            if (capture_session(env)) break;
+            if (WaitForSingleObject(cap_stop_, 400) == WAIT_OBJECT_0) break;
+        }
+        publish_peak(0.f);
+        CoUninitialize();
+    }
+
+    bool capture_session(float& env) {
+        ComPtr<IMMDeviceEnumerator> en;
+        if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(en.put()))) || !en) {
+            return false;
+        }
+        ComPtr<IMMDevice> dev;
+        const ERole roles[] = {eMultimedia, eCommunications, eConsole};
+        for (ERole role : roles) {
+            if (SUCCEEDED(en->GetDefaultAudioEndpoint(eCapture, role, dev.put())) && dev) break;
+        }
+        if (!dev) return false;
+        ComPtr<IAudioClient> client;
+        if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                 reinterpret_cast<void**>(client.put())))) {
+            return false;
+        }
+        WAVEFORMATEX* wfx = nullptr;
+        if (FAILED(client->GetMixFormat(&wfx)) || !wfx) return false;
+        const bool is_float = mix_is_float(wfx);
+        const int ch = std::max(1, static_cast<int>(wfx->nChannels));
+        const int bits = wfx->wBitsPerSample;
+        bool use_event = true;
+        HRESULT hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 10000000, 0, wfx,
+                                        nullptr);
+        if (FAILED(hr)) {
+            client.reset();
+            use_event = false;
+            if (FAILED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr,
+                                     reinterpret_cast<void**>(client.put())))) {
+                CoTaskMemFree(wfx);
+                return false;
+            }
+            hr = client->Initialize(AUDCLNT_SHAREMODE_SHARED, 0, 10000000, 0, wfx, nullptr);
+        }
+        CoTaskMemFree(wfx);
+        if (FAILED(hr)) return false;
+        HANDLE ev = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        if (!ev) return false;
+        if (use_event && FAILED(client->SetEventHandle(ev))) {
+            CloseHandle(ev);
+            return false;
+        }
+        ComPtr<IAudioCaptureClient> cap;
+        if (FAILED(client->GetService(__uuidof(IAudioCaptureClient), reinterpret_cast<void**>(cap.put())))) {
+            CloseHandle(ev);
+            return false;
+        }
+        if (FAILED(client->Start())) {
+            CloseHandle(ev);
+            return false;
+        }
+        HANDLE waits[2] = {cap_stop_, ev};
+        bool ok = true;
+        for (;;) {
+            const DWORD w = use_event ? WaitForMultipleObjects(2, waits, FALSE, 80) : WaitForSingleObject(cap_stop_, 20);
+            if (w == WAIT_OBJECT_0) break;
+            if (w == WAIT_FAILED) {
+                ok = false;
+                break;
+            }
+            UINT32 packet = 0;
+            if (FAILED(cap->GetNextPacketSize(&packet))) {
+                ok = false;
+                break;
+            }
+            while (packet) {
+                BYTE* data = nullptr;
+                UINT32 frames = 0;
+                DWORD flags = 0;
+                if (FAILED(cap->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) {
+                    ok = false;
+                    packet = 0;
+                    break;
+                }
+                float instant = 0.f;
+                if (frames && data && (flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0) {
+                    instant = std::clamp(pcm_rms(data, frames, ch, is_float, bits) * 6.f, 0.f, 1.f);
+                }
+                cap->ReleaseBuffer(frames);
+                if (instant > env) env = instant;
+                else env *= 0.78f;
+                if (env < 0.04f) env = 0.f;
+                publish_peak(env);
+                if (FAILED(cap->GetNextPacketSize(&packet))) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) break;
+            if (w == WAIT_TIMEOUT) {
+                env *= 0.78f;
+                if (env < 0.04f) env = 0.f;
+                publish_peak(env);
+            }
+        }
+        client->Stop();
+        CloseHandle(ev);
+        return ok && WaitForSingleObject(cap_stop_, 0) == WAIT_OBJECT_0;
     }
 
     ComPtr<IMMDeviceEnumerator> enum_;
@@ -449,9 +657,15 @@ private:
     VolumeNotify* volume_notify_ = nullptr;
     std::wstring endpoint_id_;
     std::function<void()> on_change_;
+    std::function<void()> on_level_;
+    std::atomic<float> peak_{0.f};
+    std::atomic<int> qlevel_{0};
+    HANDLE cap_stop_ = nullptr;
+    HANDLE cap_thread_ = nullptr;
+    std::mutex cap_mu_;
 };
 
-HICON make_icon(int sz, bool muted, float, bool available) {
+HICON make_icon(int sz, bool muted, float volume, bool available) {
     if (sz < 16) sz = 16;
     if (sz > 256) sz = 256;
     std::size_t png_n = 0;
@@ -504,6 +718,9 @@ HICON make_icon(int sz, bool muted, float, bool available) {
     if (FAILED(src->CopyPixels(nullptr, stride, stride * static_cast<UINT>(sz), static_cast<BYTE*>(bits)))) {
         DeleteObject(color);
         return nullptr;
+    }
+    if (!muted && available && volume > 0.f) {
+        mic_icon_apply_level(static_cast<unsigned char*>(bits), sz, sz, static_cast<int>(stride), true, volume);
     }
     ICONINFO ii{};
     ii.fIcon = TRUE;
@@ -581,7 +798,8 @@ public:
 
     void set_icon(bool muted, float volume, bool available) override {
         const bool off = muted || !available;
-        if (icon_ready_ && off == last_off_) return;
+        const int lv = off ? 0 : icon_level(volume);
+        if (icon_ready_ && off == last_off_ && lv == last_lv_) return;
         HICON icon = make_icon(icon_size(), muted, volume, available);
         if (!icon) return;
         HICON old = icon_owned_ ? nid_.hIcon : nullptr;
@@ -590,6 +808,7 @@ public:
         Shell_NotifyIconW(NIM_MODIFY, &nid_);
         if (old) DestroyIcon(old);
         last_off_ = off;
+        last_lv_ = lv;
         icon_ready_ = true;
     }
 
@@ -852,6 +1071,7 @@ private:
     HWND osd_ = nullptr;
     NOTIFYICONDATAW nid_{};
     bool last_off_ = false;
+    int last_lv_ = -1;
     bool icon_ready_ = false;
     bool icon_owned_ = true;
     bool osd_visible_ = false;

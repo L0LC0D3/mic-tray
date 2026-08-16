@@ -33,13 +33,22 @@
 
 namespace {
 
-GdkPixbuf* make_pixbuf(int sz, bool muted, float, bool available) {
+GdkPixbuf* make_pixbuf(int sz, bool muted, float level, bool available) {
     std::size_t png_n = 0;
     const unsigned char* png = mic_icon_png(muted || !available, &png_n);
     GInputStream* stream = g_memory_input_stream_new_from_data(png, static_cast<gssize>(png_n), nullptr);
     GdkPixbuf* pb = gdk_pixbuf_new_from_stream_at_scale(stream, sz, sz, TRUE, nullptr, nullptr);
     g_object_unref(stream);
+    if (pb && !muted && available && level > 0.f && gdk_pixbuf_get_n_channels(pb) == 4 && gdk_pixbuf_get_has_alpha(pb)) {
+        mic_icon_apply_level(gdk_pixbuf_get_pixels(pb), gdk_pixbuf_get_width(pb), gdk_pixbuf_get_height(pb),
+                             gdk_pixbuf_get_rowstride(pb), false, level);
+    }
     return pb;
+}
+
+int icon_level(float v) {
+    if (!std::isfinite(v) || v < 0.04f) return 0;
+    return std::clamp(static_cast<int>(v * 8.f + 0.5f), 0, 8);
 }
 
 class LinAudio final : public Audio {
@@ -81,9 +90,12 @@ public:
     }
 
     ~LinAudio() override {
+        on_level_ = nullptr;
+        on_change_ = nullptr;
         if (!ml_) return;
         if (started_) {
             pa_threaded_mainloop_lock(ml_);
+            destroy_meter();
             if (ctx_) {
                 pa_context_disconnect(ctx_);
                 pa_context_unref(ctx_);
@@ -125,10 +137,13 @@ public:
             muted_ = muted;
             name = default_source_;
         }
-        if (!ctx_ || name.empty()) return;
+        if (!ctx_) return;
         pa_threaded_mainloop_lock(ml_);
-        pa_operation* op = pa_context_set_source_mute_by_name(ctx_, name.c_str(), muted ? 1 : 0, nullptr, nullptr);
-        if (op) pa_operation_unref(op);
+        if (!name.empty()) {
+            pa_operation* op = pa_context_set_source_mute_by_name(ctx_, name.c_str(), muted ? 1 : 0, nullptr, nullptr);
+            if (op) pa_operation_unref(op);
+        }
+        ensure_meter();
         pa_threaded_mainloop_unlock(ml_);
     }
 
@@ -177,6 +192,13 @@ public:
         on_change_ = std::move(cb);
     }
 
+    float peak() override { return peak_.load(); }
+
+    void set_on_level(std::function<void()> cb) override {
+        std::lock_guard<std::mutex> lock(mu_);
+        on_level_ = std::move(cb);
+    }
+
 private:
     void wait_op(pa_operation* op) {
         if (!op) return;
@@ -194,9 +216,76 @@ private:
         pending_index_.clear();
         op = pa_context_get_source_info_list(ctx_, &LinAudio::source_cb, this);
         wait_op(op);
-        std::lock_guard<std::mutex> lock(mu_);
-        devices_ = pending_;
-        source_index_ = pending_index_;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            devices_ = pending_;
+            source_index_ = pending_index_;
+        }
+        ensure_meter();
+    }
+
+    void destroy_meter() {
+        if (!meter_) return;
+        pa_stream_disconnect(meter_);
+        pa_stream_unref(meter_);
+        meter_ = nullptr;
+        meter_src_.clear();
+        env_ = 0.f;
+        peak_.store(0.f);
+    }
+
+    void ensure_meter() {
+        std::string src;
+        bool mute = false;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            src = default_source_;
+            mute = muted_;
+        }
+        if (!ready_ || src.empty() || mute) {
+            const bool had = meter_ || qlevel_ != 0;
+            destroy_meter();
+            qlevel_ = 0;
+            if (had) notify_level();
+            return;
+        }
+        if (meter_ && meter_src_ == src) return;
+        destroy_meter();
+        pa_sample_spec ss{};
+        ss.format = PA_SAMPLE_FLOAT32NE;
+        ss.rate = 44100;
+        ss.channels = 1;
+        meter_ = pa_stream_new(ctx_, "mic-tray-meter", &ss, nullptr);
+        if (!meter_) return;
+        meter_src_ = src;
+        pa_stream_set_read_callback(meter_, &LinAudio::meter_read, this);
+        pa_buffer_attr attr{};
+        attr.maxlength = static_cast<uint32_t>(-1);
+        attr.tlength = static_cast<uint32_t>(-1);
+        attr.prebuf = static_cast<uint32_t>(-1);
+        attr.minreq = static_cast<uint32_t>(-1);
+        attr.fragsize = 1764;
+        pa_stream_connect_record(
+            meter_, src.c_str(), &attr,
+            static_cast<pa_stream_flags_t>(PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_INHIBIT_AUTO_SUSPEND));
+    }
+
+    void notify_level() {
+        bool expected = false;
+        if (!idle_level_queued_.compare_exchange_strong(expected, true)) return;
+        g_idle_add(
+            [](gpointer p) -> gboolean {
+                auto* self = static_cast<LinAudio*>(p);
+                std::function<void()> cb;
+                {
+                    std::lock_guard<std::mutex> lock(self->mu_);
+                    cb = self->on_level_;
+                    self->idle_level_queued_ = false;
+                }
+                if (cb) cb();
+                return G_SOURCE_REMOVE;
+            },
+            this);
     }
 
     void notify() {
@@ -277,6 +366,32 @@ private:
         if (op) pa_operation_unref(op);
     }
 
+    static void meter_read(pa_stream* s, size_t, void* userdata) {
+        auto* self = static_cast<LinAudio*>(userdata);
+        const void* data = nullptr;
+        size_t sz = 0;
+        if (pa_stream_peek(s, &data, &sz) < 0) return;
+        float instant = 0.f;
+        if (data && sz >= sizeof(float)) {
+            const auto* f = static_cast<const float*>(data);
+            const int n = static_cast<int>(sz / sizeof(float));
+            double acc = 0;
+            for (int i = 0; i < n; ++i) acc += static_cast<double>(f[i]) * f[i];
+            instant = std::clamp(static_cast<float>(std::sqrt(acc / n)) * 6.f, 0.f, 1.f);
+        }
+        if (sz) pa_stream_drop(s);
+        float env = self->env_;
+        if (instant > env) env = instant;
+        else env *= 0.78f;
+        if (env < 0.04f) env = 0.f;
+        self->env_ = env;
+        self->peak_.store(env);
+        const int q = icon_level(env);
+        if (q == self->qlevel_) return;
+        self->qlevel_ = q;
+        self->notify_level();
+    }
+
     pa_threaded_mainloop* ml_ = nullptr;
     pa_context* ctx_ = nullptr;
     bool ready_ = false;
@@ -292,7 +407,14 @@ private:
     int channels_ = 1;
     uint32_t move_idx_ = PA_INVALID_INDEX;
     std::function<void()> on_change_;
+    std::function<void()> on_level_;
     std::atomic<bool> idle_queued_{false};
+    std::atomic<bool> idle_level_queued_{false};
+    std::atomic<float> peak_{0.f};
+    pa_stream* meter_ = nullptr;
+    std::string meter_src_;
+    float env_ = 0.f;
+    int qlevel_ = 0;
 };
 
 class LinTray final : public Tray {
@@ -325,7 +447,8 @@ public:
 
     void set_icon(bool muted, float volume, bool available) override {
         const bool off = muted || !available;
-        if (icon_ready_ && off == last_off_) return;
+        const int lv = off ? 0 : icon_level(volume);
+        if (icon_ready_ && off == last_off_ && lv == last_lv_) return;
         GdkPixbuf* pb = make_pixbuf(32, muted, volume, available);
         if (!pb) return;
 #ifdef HAVE_APPINDICATOR
@@ -341,6 +464,7 @@ public:
 #endif
         g_object_unref(pb);
         last_off_ = off;
+        last_lv_ = lv;
         icon_ready_ = true;
     }
 
@@ -538,6 +662,7 @@ private:
     guint osd_timeout_ = 0;
     bool ignore_activate_ = false;
     bool last_off_ = false;
+    int last_lv_ = -1;
     bool icon_ready_ = false;
     bool osd_visible_ = false;
     std::string tip_;
