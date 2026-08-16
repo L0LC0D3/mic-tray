@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Mic Tray
+Comment=Microphone mute, volume, and device switching
+Exec=mic-tray
+Icon=mic-tray
+Terminal=false
+Categories=Audio;Utility;
+StartupNotify=false
+X-GNOME-Autostart-enabled=true
