@@ -11,11 +11,11 @@ BEGIN
     BEGIN
         BLOCK "040904b0"
         BEGIN
-            VALUE "FileDescription", "Microphone tray"
+            VALUE "FileDescription", "MicCue"
             VALUE "FileVersion", "1.0.0"
-            VALUE "InternalName", "mic-tray"
-            VALUE "OriginalFilename", "mic-tray.exe"
-            VALUE "ProductName", "Mic Tray"
+            VALUE "InternalName", "miccue"
+            VALUE "OriginalFilename", "miccue.exe"
+            VALUE "ProductName", "MicCue"
             VALUE "ProductVersion", "1.0.0"
         END
     END

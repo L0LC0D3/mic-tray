@@ -56,7 +56,7 @@ public:
     LinAudio() {
         ml_ = pa_threaded_mainloop_new();
         if (!ml_) return;
-        ctx_ = pa_context_new(pa_threaded_mainloop_get_api(ml_), "mic-tray");
+        ctx_ = pa_context_new(pa_threaded_mainloop_get_api(ml_), "miccue");
         if (!ctx_) return;
         pa_context_set_state_callback(ctx_, &LinAudio::state_cb, this);
         pa_threaded_mainloop_lock(ml_);
@@ -255,7 +255,7 @@ private:
         ss.format = PA_SAMPLE_FLOAT32NE;
         ss.rate = 44100;
         ss.channels = 1;
-        meter_ = pa_stream_new(ctx_, "mic-tray-meter", &ss, nullptr);
+        meter_ = pa_stream_new(ctx_, "miccue-meter", &ss, nullptr);
         if (!meter_) return;
         meter_src_ = src;
         pa_stream_set_read_callback(meter_, &LinAudio::meter_read, this);
@@ -421,13 +421,13 @@ class LinTray final : public Tray {
 public:
     LinTray() {
 #ifdef HAVE_APPINDICATOR
-        indicator_ = app_indicator_new("mic-tray", "audio-input-microphone", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
+        indicator_ = app_indicator_new("miccue", "audio-input-microphone", APP_INDICATOR_CATEGORY_APPLICATION_STATUS);
         app_indicator_set_status(indicator_, APP_INDICATOR_STATUS_ACTIVE);
         g_signal_connect(indicator_, "scroll-event", G_CALLBACK(on_ai_scroll), this);
 #else
         status_ = gtk_status_icon_new();
         gtk_status_icon_set_visible(status_, TRUE);
-        gtk_status_icon_set_title(status_, "Mic Tray");
+        gtk_status_icon_set_title(status_, "MicCue");
         g_signal_connect(status_, "activate", G_CALLBACK(on_activate), this);
         g_signal_connect(status_, "popup-menu", G_CALLBACK(on_popup), this);
         g_signal_connect(status_, "scroll-event", G_CALLBACK(on_scroll_ev), this);
@@ -453,7 +453,7 @@ public:
         if (!pb) return;
 #ifdef HAVE_APPINDICATOR
         const char* cache = g_get_user_cache_dir();
-        std::string dir = std::string(cache ? cache : "/tmp") + "/mic-tray";
+        std::string dir = std::string(cache ? cache : "/tmp") + "/miccue";
         g_mkdir_with_parents(dir.c_str(), 0755);
         icon_flip_ = !icon_flip_;
         const std::string path = dir + (icon_flip_ ? "/icon-a.png" : "/icon-b.png");
@@ -678,14 +678,14 @@ int g_lockfd = -1;
 std::string exe_path() {
     char buf[4096];
     const ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-    if (n < 0) return "mic-tray";
+    if (n < 0) return "miccue";
     buf[n] = 0;
     return buf;
 }
 
 std::string autostart_path() {
     const char* cfg = g_get_user_config_dir();
-    return std::string(cfg && *cfg ? cfg : ".") + "/autostart/mic-tray.desktop";
+    return std::string(cfg && *cfg ? cfg : ".") + "/autostart/miccue.desktop";
 }
 
 } // namespace
@@ -694,7 +694,7 @@ bool platform_init() { return gtk_init_check(nullptr, nullptr) != FALSE; }
 
 bool acquire_single_instance() {
     const char* run = g_get_user_runtime_dir();
-    const std::string path = std::string(run && *run ? run : "/tmp") + "/mic-tray.lock";
+    const std::string path = std::string(run && *run ? run : "/tmp") + "/miccue.lock";
     g_lockfd = open(path.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0644);
     if (g_lockfd < 0) return true;
     return flock(g_lockfd, LOCK_EX | LOCK_NB) == 0;
@@ -731,7 +731,7 @@ void set_autostart(bool on) {
     }
     const std::string dir = std::string(g_get_user_config_dir()) + "/autostart";
     g_mkdir_with_parents(dir.c_str(), 0755);
-    const std::string body = std::string("[Desktop Entry]\nType=Application\nName=Mic Tray\nExec=\"") + exe_path() +
+    const std::string body = std::string("[Desktop Entry]\nType=Application\nName=MicCue\nExec=\"") + exe_path() +
                              "\"\nX-GNOME-Autostart-enabled=true\n";
     g_file_set_contents(path.c_str(), body.c_str(), -1, nullptr);
 }

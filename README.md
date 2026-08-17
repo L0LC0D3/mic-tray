@@ -1,4 +1,4 @@
-# Mic Tray
+# MicCue
 
 Tray app for microphone mute, volume (scroll the icon), and input device switching.
 
@@ -13,7 +13,7 @@ Tray app for microphone mute, volume (scroll the icon), and input device switchi
 python build.py
 ```
 
-Uses Clang, writes installers and packages to `dist\`. Flags: `--windows`, `--linux`, `--icons`. Linux from Windows uses WSL, Docker, or `MIC_TRAY_LINUX_SYSROOT`.
+Uses Clang, writes installers and packages to `dist\`. Flags: `--windows`, `--linux`, `--icons`. Linux from Windows uses WSL, Docker, or `MICCUE_LINUX_SYSROOT`.
 
 Manual CMake:
 
@@ -28,4 +28,4 @@ cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ```
 
-Run `build/mic-tray` (Windows: `build\mic-tray.exe`).
+Run `build/miccue` (Windows: `build\miccue.exe`).

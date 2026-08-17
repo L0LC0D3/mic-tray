@@ -42,7 +42,7 @@ namespace {
 constexpr UINT WM_TRAY = WM_APP + 1;
 constexpr UINT WM_INVOKE = WM_APP + 2;
 constexpr UINT kOsdTimer = 1;
-constexpr GUID kTrayGuid = {0xb5e8c2a1, 0x4d3f, 0x4a9b, {0x8c, 0x1e, 0x7f, 0x2a, 0x9d, 0x4b, 0x6c, 0x11}};
+constexpr GUID kTrayGuid = {0xa7c4e91f, 0x2b68, 0x4d15, {0x9e, 0x3a, 0x1c, 0x8f, 0x5b, 0x7d, 0x4e, 0x20}};
 UINT g_taskbar_created = 0;
 
 template <class Fn>
@@ -740,18 +740,18 @@ public:
         wc.cbSize = sizeof(wc);
         wc.lpfnWndProc = wnd_proc;
         wc.hInstance = hinst_;
-        wc.lpszClassName = L"MicTrayWnd";
+        wc.lpszClassName = L"MicCueWnd";
         RegisterClassExW(&wc);
         WNDCLASSEXW oc{};
         oc.cbSize = sizeof(oc);
         oc.lpfnWndProc = osd_proc;
         oc.hInstance = hinst_;
         oc.hbrBackground = CreateSolidBrush(RGB(32, 34, 40));
-        oc.lpszClassName = L"MicTrayOsd";
+        oc.lpszClassName = L"MicCueOsd";
         RegisterClassExW(&oc);
-        hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"MicTrayWnd", L"mic-tray", WS_POPUP, 0, 0, 0, 0,
+        hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"MicCueWnd", L"miccue", WS_POPUP, 0, 0, 0, 0,
                                 nullptr, nullptr, hinst_, this);
-        osd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, L"MicTrayOsd", L"",
+        osd_ = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, L"MicCueOsd", L"",
                                WS_POPUP, 0, 0, 148, 52, hwnd_, nullptr, hinst_, this);
         if (osd_) {
             SetWindowLongPtrW(osd_, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
@@ -1114,9 +1114,9 @@ bool platform_init() {
 }
 
 bool acquire_single_instance() {
-    if (FindWindowW(L"MicTrayWnd", L"mic-tray")) return false;
+    if (FindWindowW(L"MicCueWnd", L"miccue")) return false;
     SetLastError(0);
-    g_instance = CreateMutexW(nullptr, TRUE, L"Local\\MicTray.Instance");
+    g_instance = CreateMutexW(nullptr, TRUE, L"Local\\MicCue.Instance");
     return g_instance && GetLastError() != ERROR_ALREADY_EXISTS;
 }
 
@@ -1137,7 +1137,7 @@ bool autostart_enabled() {
     }
     wchar_t buf[MAX_PATH];
     DWORD n = sizeof(buf);
-    const LONG r = RegQueryValueExW(key, L"MicTray", nullptr, nullptr, reinterpret_cast<LPBYTE>(buf), &n);
+    const LONG r = RegQueryValueExW(key, L"MicCue", nullptr, nullptr, reinterpret_cast<LPBYTE>(buf), &n);
     RegCloseKey(key);
     return r == ERROR_SUCCESS;
 }
@@ -1155,10 +1155,10 @@ void set_autostart(bool on) {
             return;
         }
         std::wstring val = L"\"" + path + L"\"";
-        RegSetValueExW(key, L"MicTray", 0, REG_SZ, reinterpret_cast<const BYTE*>(val.c_str()),
+        RegSetValueExW(key, L"MicCue", 0, REG_SZ, reinterpret_cast<const BYTE*>(val.c_str()),
                        static_cast<DWORD>((val.size() + 1) * sizeof(wchar_t)));
     } else {
-        RegDeleteValueW(key, L"MicTray");
+        RegDeleteValueW(key, L"MicCue");
     }
     RegCloseKey(key);
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build mic-tray with Clang and package into ./dist."""
+"""Build miccue with Clang and package into ./dist."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 RES = ROOT / "res"
 VERSION = "1.0.0"
-APP = "mic-tray"
+APP = "miccue"
 
 
 def run(cmd, *, cwd=None, env=None, check=True):
@@ -35,7 +35,7 @@ def which(name: str) -> str | None:
 
 def ensure_icons() -> Path:
     png = RES / "mic_on.png"
-    ico = RES / "mic-tray.ico"
+    ico = RES / "miccue.ico"
     if not png.exists():
         raise SystemExit(f"missing {png}")
     try:
@@ -140,7 +140,7 @@ def cmake_configure_build(build_dir: Path, cc: str, cxx: str, env: dict[str, str
 
 
 def built_exe(build_dir: Path, windows: bool) -> Path:
-    names = ["mic-tray.exe", "mic-tray"] if windows else ["mic-tray"]
+    names = ["miccue.exe", "miccue"] if windows else ["miccue"]
     for n in names:
         p = build_dir / n
         if p.exists():
@@ -160,34 +160,34 @@ def wsl_path(p: Path) -> str:
 
 def write_iss(iss: Path, exe: Path, ico: Path):
     iss.write_text(
-        f"""; Inno Setup — Mic Tray
+        f"""; Inno Setup — MicCue
 #define AppVersion "{VERSION}"
 [Setup]
-AppId={{{{B5E8C2A1-4D3F-4A9B-8C1E-7F2A9D4B6C11}}}}
-AppName=Mic Tray
+AppId={{{{A7C4E91F-2B68-4D15-9E3A-1C8F5B7D4E20}}}}
+AppName=MicCue
 AppVersion={{#AppVersion}}
-AppPublisher=Mic Tray
-DefaultDirName={{localappdata}}\\Programs\\Mic Tray
-DefaultGroupName=Mic Tray
+AppPublisher=MicCue
+DefaultDirName={{localappdata}}\\Programs\\MicCue
+DefaultGroupName=MicCue
 OutputDir={DIST.as_posix()}
-OutputBaseFilename=mic-tray-{VERSION}-windows-x64-setup
+OutputBaseFilename=miccue-{VERSION}-windows-x64-setup
 SetupIconFile={ico.as_posix()}
 Compression=lzma2
 SolidCompression=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64
 ArchitecturesInstallIn64BitMode=x64
-UninstallDisplayIcon={{app}}\\mic-tray.exe
+UninstallDisplayIcon={{app}}\\miccue.exe
 WizardStyle=modern
 [Tasks]
 Name: autostart; Description: "Start with Windows"; Flags: unchecked
 [Files]
 Source: "{exe.as_posix()}"; DestDir: "{{app}}"; Flags: ignoreversion
 [Icons]
-Name: "{{group}}\\Mic Tray"; Filename: "{{app}}\\mic-tray.exe"
-Name: "{{autostartup}}\\Mic Tray"; Filename: "{{app}}\\mic-tray.exe"; Tasks: autostart
+Name: "{{group}}\\MicCue"; Filename: "{{app}}\\miccue.exe"
+Name: "{{autostartup}}\\MicCue"; Filename: "{{app}}\\miccue.exe"; Tasks: autostart
 [Run]
-Filename: "{{app}}\\mic-tray.exe"; Description: "Launch Mic Tray"; Flags: nowait postinstall skipifsilent
+Filename: "{{app}}\\miccue.exe"; Description: "Launch MicCue"; Flags: nowait postinstall skipifsilent
 """,
         encoding="utf-8",
     )
@@ -195,10 +195,10 @@ Filename: "{{app}}\\mic-tray.exe"; Description: "Launch Mic Tray"; Flags: nowait
 
 def write_nsi(nsi: Path, exe: Path, ico: Path):
     nsi.write_text(
-        f"""!define APP "Mic Tray"
+        f"""!define APP "MicCue"
 !define VER "{VERSION}"
-OutFile "{DIST / f'mic-tray-{VERSION}-windows-x64-setup.exe'}"
-InstallDir "$LOCALAPPDATA\\Programs\\Mic Tray"
+OutFile "{DIST / f'miccue-{VERSION}-windows-x64-setup.exe'}"
+InstallDir "$LOCALAPPDATA\\Programs\\MicCue"
 RequestExecutionLevel user
 Icon "{ico}"
 SetCompressor /SOLID lzma
@@ -207,13 +207,13 @@ Page instfiles
 Section
   SetOutPath "$INSTDIR"
   File "{exe}"
-  CreateShortcut "$SMPROGRAMS\\Mic Tray.lnk" "$INSTDIR\\mic-tray.exe"
+  CreateShortcut "$SMPROGRAMS\\MicCue.lnk" "$INSTDIR\\miccue.exe"
   WriteUninstaller "$INSTDIR\\Uninstall.exe"
 SectionEnd
 Section "Uninstall"
-  Delete "$INSTDIR\\mic-tray.exe"
+  Delete "$INSTDIR\\miccue.exe"
   Delete "$INSTDIR\\Uninstall.exe"
-  Delete "$SMPROGRAMS\\Mic Tray.lnk"
+  Delete "$SMPROGRAMS\\MicCue.lnk"
   RMDir "$INSTDIR"
 SectionEnd
 """,
@@ -245,25 +245,25 @@ def package_iexpress(exe: Path) -> Path | None:
         return None
     staging = DIST / "sfx-src"
     staging.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(exe, staging / "mic-tray.exe")
+    shutil.copy2(exe, staging / "miccue.exe")
     (staging / "install.cmd").write_text(
         "@echo off\r\n"
-        "set DEST=%LOCALAPPDATA%\\Programs\\Mic Tray\r\n"
+        "set DEST=%LOCALAPPDATA%\\Programs\\MicCue\r\n"
         "mkdir \"%DEST%\" 2>nul\r\n"
-        "copy /Y \"%~dp0mic-tray.exe\" \"%DEST%\\mic-tray.exe\" >nul\r\n"
+        "copy /Y \"%~dp0miccue.exe\" \"%DEST%\\miccue.exe\" >nul\r\n"
         "powershell -NoProfile -ExecutionPolicy Bypass -Command "
         "\"$d=[Environment]::GetFolderPath('Programs');"
-        "$p=Join-Path $env:LOCALAPPDATA 'Programs\\Mic Tray\\mic-tray.exe';"
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'Mic Tray.lnk'));"
+        "$p=Join-Path $env:LOCALAPPDATA 'Programs\\MicCue\\miccue.exe';"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path $d 'MicCue.lnk'));"
         "$s.TargetPath=$p;$s.IconLocation=$p;$s.Save()\"\r\n"
-        "start \"\" \"%DEST%\\mic-tray.exe\"\r\n",
+        "start \"\" \"%DEST%\\miccue.exe\"\r\n",
         encoding="ascii",
     )
     out = DIST / f"{APP}-{VERSION}-windows-x64-setup.exe"
     src = str(staging.resolve())
     if not src.endswith("\\"):
         src += "\\"
-    sed = DIST / "mic-tray.sed"
+    sed = DIST / "miccue.sed"
     sed.write_text(
         "[Version]\n"
         "Class=IEXPRESS\n"
@@ -292,12 +292,12 @@ def package_iexpress(exe: Path) -> Path | None:
         "DisplayLicense=\n"
         "FinishMessage=\n"
         f"TargetName={out}\n"
-        "FriendlyName=Mic Tray\n"
+        "FriendlyName=MicCue\n"
         "AppLaunched=install.cmd\n"
         "PostInstallCmd=<None>\n"
         "AdminQuietInstCmd=\n"
         "UserQuietInstCmd=\n"
-        'FILE0="mic-tray.exe"\n'
+        'FILE0="miccue.exe"\n'
         'FILE1="install.cmd"\n'
         "[SourceFiles]\n"
         f"SourceFiles0={src}\n"
@@ -318,9 +318,9 @@ def package_windows(exe: Path, ico: Path):
     shutil.copy2(exe, portable)
     zpath = DIST / f"{APP}-{VERSION}-windows-x64.zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-        z.write(exe, "mic-tray.exe")
-    iss = DIST / "mic-tray.iss"
-    nsi = DIST / "mic-tray.nsi"
+        z.write(exe, "miccue.exe")
+    iss = DIST / "miccue.iss"
+    nsi = DIST / "miccue.nsi"
     write_iss(iss, exe, ico)
     write_nsi(nsi, exe, ico)
     iscc = find_iscc()
@@ -361,23 +361,23 @@ def write_deb(out: Path, binary: Path, arch: str):
             tar.addfile(info, io.BytesIO(data))
 
         bindata = binary.read_bytes()
-        add_bytes("./usr/bin/mic-tray", bindata, 0o755)
-        desktop = (RES / "mic-tray.desktop").read_bytes()
-        add_bytes("./usr/share/applications/mic-tray.desktop", desktop, 0o644)
+        add_bytes("./usr/bin/miccue", bindata, 0o755)
+        desktop = (RES / "miccue.desktop").read_bytes()
+        add_bytes("./usr/share/applications/miccue.desktop", desktop, 0o644)
         png = (RES / "mic_on.png").read_bytes()
-        add_bytes("./usr/share/icons/hicolor/48x48/apps/mic-tray.png", png, 0o644)
+        add_bytes("./usr/share/icons/hicolor/48x48/apps/miccue.png", png, 0o644)
     data = data_buf.getvalue()
-    control = f"""Package: mic-tray
+    control = f"""Package: miccue
 Version: {VERSION}
 Section: sound
 Priority: optional
 Architecture: {arch}
 Depends: libgtk-3-0, libpulse0
 Recommends: libayatana-appindicator3-1
-Maintainer: Mic Tray <mic-tray@local>
+Maintainer: MicCue <miccue@local>
 Description: Microphone mute, volume, and device switching from the system tray
 """.encode()
-    md5 = f"{__import__('hashlib').md5(binary.read_bytes()).hexdigest()}  usr/bin/mic-tray\n".encode()
+    md5 = f"{__import__('hashlib').md5(binary.read_bytes()).hexdigest()}  usr/bin/miccue\n".encode()
     ctrl_buf = io.BytesIO()
     with tarfile.open(fileobj=ctrl_buf, mode="w:gz") as tar:
         for name, payload in (("control", control), ("md5sums", md5)):
@@ -402,15 +402,15 @@ Description: Microphone mute, volume, and device switching from the system tray
 
 def write_tarball(out: Path, binary: Path):
     with tarfile.open(out, "w:gz") as tar:
-        info = tarfile.TarInfo("mic-tray/mic-tray")
+        info = tarfile.TarInfo("miccue/miccue")
         data = binary.read_bytes()
         info.size = len(data)
         info.mode = 0o755
         info.mtime = int(time.time())
         tar.addfile(info, io.BytesIO(data))
         for src, dest in (
-            (RES / "mic-tray.desktop", "mic-tray/mic-tray.desktop"),
-            (RES / "mic_on.png", "mic-tray/mic-tray.png"),
+            (RES / "miccue.desktop", "miccue/miccue.desktop"),
+            (RES / "mic_on.png", "miccue/miccue.png"),
         ):
             t = tarfile.TarInfo(dest)
             b = src.read_bytes()
@@ -422,7 +422,7 @@ def write_tarball(out: Path, binary: Path):
 
 
 def write_rpm_spec(spec: Path, binary: Path, arch: str) -> str:
-    return f"""Name: mic-tray
+    return f"""Name: miccue
 Version: {VERSION}
 Release: 1
 Summary: Microphone tray
@@ -433,15 +433,15 @@ Requires: gtk3, pulseaudio-libs
 Microphone mute, volume, and device switching from the system tray.
 %install
 mkdir -p %{{buildroot}}/usr/bin
-install -m 755 {binary.as_posix()} %{{buildroot}}/usr/bin/mic-tray
+install -m 755 {binary.as_posix()} %{{buildroot}}/usr/bin/miccue
 mkdir -p %{{buildroot}}/usr/share/applications
-install -m 644 {(RES / 'mic-tray.desktop').as_posix()} %{{buildroot}}/usr/share/applications/mic-tray.desktop
+install -m 644 {(RES / 'miccue.desktop').as_posix()} %{{buildroot}}/usr/share/applications/miccue.desktop
 mkdir -p %{{buildroot}}/usr/share/icons/hicolor/48x48/apps
-install -m 644 {(RES / 'mic_on.png').as_posix()} %{{buildroot}}/usr/share/icons/hicolor/48x48/apps/mic-tray.png
+install -m 644 {(RES / 'mic_on.png').as_posix()} %{{buildroot}}/usr/share/icons/hicolor/48x48/apps/miccue.png
 %files
-/usr/bin/mic-tray
-/usr/share/applications/mic-tray.desktop
-/usr/share/icons/hicolor/48x48/apps/mic-tray.png
+/usr/bin/miccue
+/usr/share/applications/miccue.desktop
+/usr/share/icons/hicolor/48x48/apps/miccue.png
 """
 
 
@@ -453,7 +453,7 @@ def package_linux(binary: Path, arch: str = "amd64"):
     rpmbuild = which("rpmbuild")
     if rpmbuild:
         rpm_arch = "x86_64" if arch in ("amd64", "x86_64") else arch
-        spec = DIST / "mic-tray.spec"
+        spec = DIST / "miccue.spec"
         spec.write_text(write_rpm_spec(spec, binary, rpm_arch), encoding="utf-8")
         top = DIST / "rpmbuild"
         for sub in ("BUILD", "RPMS", "SOURCES", "SPECS", "BUILDROOT"):
@@ -557,7 +557,7 @@ def linux_via_docker():
 
 
 def linux_via_sysroot():
-    sysroot = os.environ.get("MIC_TRAY_LINUX_SYSROOT")
+    sysroot = os.environ.get("MICCUE_LINUX_SYSROOT")
     if not sysroot:
         return False
     ensure_icons()
@@ -588,12 +588,12 @@ def build_linux():
         return True
     if linux_via_sysroot():
         return True
-    print("Linux build skipped (install WSL, Docker, or set MIC_TRAY_LINUX_SYSROOT)")
+    print("Linux build skipped (install WSL, Docker, or set MICCUE_LINUX_SYSROOT)")
     return False
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Build and package mic-tray into ./dist")
+    ap = argparse.ArgumentParser(description="Build and package miccue into ./dist")
     ap.add_argument("--icons", action="store_true")
     ap.add_argument("--windows", action="store_true")
     ap.add_argument("--linux", action="store_true")
